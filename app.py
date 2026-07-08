@@ -38,34 +38,36 @@ client_requests = defaultdict(list)
 # -----------------------
 # Rate Limiting Middleware
 # -----------------------
+from collections import defaultdict
+import time
+
+client_buckets = defaultdict(lambda: {"start": 0, "count": 0})
+
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
 
-    client = request.headers.get("X-Client-Id","anonymous")
-
+    client = request.headers.get("X-Client-Id", "anonymous")
     now = time.time()
 
-    client_requests[client] = [
-        t for t in client_requests[client]
-        if now - t < WINDOW
-    ]
+    bucket = client_buckets[client]
 
-    if len(client_requests[client]) >= RATE_LIMIT:
+    # Start a new 10-second bucket
+    if now - bucket["start"] >= WINDOW:
+        bucket["start"] = now
+        bucket["count"] = 0
 
-        retry = int(WINDOW - (now - client_requests[client][0])) + 1
-
+    if bucket["count"] >= RATE_LIMIT:
+        retry = max(1, int(WINDOW - (now - bucket["start"])))
         return JSONResponse(
             status_code=429,
             headers={"Retry-After": str(retry)},
-            content={"detail":"Rate limit exceeded"}
+            content={"detail": "Rate limit exceeded"},
         )
 
-    client_requests[client].append(now)
+    bucket["count"] += 1
 
     response = await call_next(request)
-
     return response
-
 # -----------------------
 # POST /orders
 # -----------------------
